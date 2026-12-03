@@ -27,11 +27,11 @@ WORKDIR /app/user
 
 HEALTHCHECK NONE
 
+FROM runtime AS test-runtime
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends chromium chromium-driver postgresql-client \
     && rm -rf /var/lib/apt/lists/*
-
-FROM runtime AS test-runtime
 
 FROM ${BASE_VARIANT} AS base
 
