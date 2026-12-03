@@ -13,21 +13,68 @@ concurrency:
   group: publish-container
   cancel-in-progress: true
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
-  publish:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - name: Build and push both variants by digest
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          for variant in runtime test-runtime; do
+            metadata="$RUNNER_TEMP/$variant.json"
+            docker buildx build --platform "linux/$ARCH" \
+              --build-arg "BASE_VARIANT=$variant" \
+              --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "$metadata" .
+            jq -er '."containerimage.digest"' "$metadata" > "$RUNNER_TEMP/digests/$variant-$ARCH.txt"
+          done
+      - uses: actions/upload-artifact@v4
         with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ghcr.io/${{ github.repository }}:php8.5-node26
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*.txt
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish multi-platform tags
+        run: |
+          publish_image() {
+            docker buildx imagetools create --tag "$IMAGE:$1" \
+              "$IMAGE@$(cat "$RUNNER_TEMP/digests/$2-amd64.txt")" \
+              "$IMAGE@$(cat "$RUNNER_TEMP/digests/$2-arm64.txt")"
+            docker buildx imagetools inspect "$IMAGE:$1"
+          }
+          publish_image php8.5-node26 runtime
+          publish_image php8.5-node26-test test-runtime
