@@ -34,24 +34,23 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
-        id: image
-        with:
-          context: .
-          platforms: linux/${{ matrix.arch }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-      - name: Save image digest
+      - name: Build and push both variants by digest
         env:
           ARCH: ${{ matrix.arch }}
-          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
-          test -n "$DIGEST"
           mkdir -p "$RUNNER_TEMP/digests"
-          printf '%s\n' "$DIGEST" > "$RUNNER_TEMP/digests/$ARCH.txt"
+          for variant in runtime test-runtime; do
+            metadata="$RUNNER_TEMP/$variant.json"
+            docker buildx build --platform "linux/$ARCH" \
+              --build-arg "BASE_VARIANT=$variant" \
+              --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "$metadata" .
+            jq -er '."containerimage.digest"' "$metadata" > "$RUNNER_TEMP/digests/$variant-$ARCH.txt"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: digest-${{ matrix.arch }}
-          path: ${{ runner.temp }}/digests/${{ matrix.arch }}.txt
+          path: ${{ runner.temp }}/digests/*.txt
           if-no-files-found: error
 
   publish:
@@ -69,9 +68,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish multi-platform tag
+      - name: Publish multi-platform tags
         run: |
-          docker buildx imagetools create --tag "$IMAGE:php8.5-node26" \
-            "$IMAGE@$(cat "$RUNNER_TEMP/digests/amd64.txt")" \
-            "$IMAGE@$(cat "$RUNNER_TEMP/digests/arm64.txt")"
-          docker buildx imagetools inspect "$IMAGE:php8.5-node26"
+          publish_image() {
+            docker buildx imagetools create --tag "$IMAGE:$1" \
+              "$IMAGE@$(cat "$RUNNER_TEMP/digests/$2-amd64.txt")" \
+              "$IMAGE@$(cat "$RUNNER_TEMP/digests/$2-arm64.txt")"
+            docker buildx imagetools inspect "$IMAGE:$1"
+          }
+          publish_image php8.5-node26 runtime
+          publish_image php8.5-node26-test test-runtime

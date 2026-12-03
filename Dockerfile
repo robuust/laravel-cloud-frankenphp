@@ -1,6 +1,8 @@
+ARG BASE_VARIANT=runtime
+
 FROM node:26-bookworm-slim AS node
 
-FROM dunglas/frankenphp:1-php8.5-bookworm
+FROM dunglas/frankenphp:1-php8.5-bookworm AS runtime
 
 LABEL org.opencontainers.image.source="https://github.com/robuust/laravel-cloud-frankenphp"
 
@@ -28,6 +30,10 @@ HEALTHCHECK NONE
 RUN apt-get update \
     && apt-get install -y --no-install-recommends chromium chromium-driver postgresql-client \
     && rm -rf /var/lib/apt/lists/*
+
+FROM runtime AS test-runtime
+
+FROM ${BASE_VARIANT} AS base
 
 ONBUILD COPY . .
 ONBUILD RUN composer install --no-interaction --no-progress --prefer-dist \
