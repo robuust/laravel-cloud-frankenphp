@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/banner.png" alt="robuust/laravel-cloud-frankenphp"></p>
+
 # Laravel Cloud FrankenPHP
 
 A base image for development and CI with FrankenPHP, PHP 8.5, Composer 2 and Node.js 26. Laravel Cloud uses its own managed image for deployments.
